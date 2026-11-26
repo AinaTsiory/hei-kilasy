@@ -1,6 +1,10 @@
-package hei.school;
+package hei.school.school;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.sql.Date;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.Map;
 
@@ -10,9 +14,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Grades export for the registrar's office (opened in Excel, semicolon separator).
- */
 @RestController
 public class CsvExport {
 
@@ -22,21 +23,31 @@ public class CsvExport {
     @GetMapping("/exports/grades.csv")
     public ResponseEntity<String> export() {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT st.reference, st.full_name, st.email, st.cohort, e.title, e.deadline, s.submitted_at, s.raw_points, e.max_points, "
-                        + "(s.submitted_at::date > e.deadline) AS late "
-                        + "FROM submission s JOIN student st ON st.id = s.student_id JOIN exercise e ON e.id = s.exercise_id "
+                "SELECT st.reference, st.full_name, st.email, st.cohort, "
+                        + "e.title, e.deadline, s.submitted_at, s.raw_points, e.max_points "
+                        + "FROM submission s "
+                        + "JOIN student st ON st.id = s.student_id "
+                        + "JOIN exercise e ON e.id = s.exercise_id "
                         + "ORDER BY st.full_name, e.deadline");
 
         StringBuilder csv = new StringBuilder();
         csv.append("reference;etudiant;email;promotion;exercice;echeance;soumis_le;en_retard;note_sur_20\n");
+
         for (Map<String, Object> row : rows) {
+            LocalDate deadline = ((Date) row.get("deadline")).toLocalDate();
+            LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
+            long lateDays = LatePenalty.daysLate(deadline, submittedAt);
+
             String note = "";
             if (row.get("raw_points") != null) {
-                double n = ((BigDecimal) row.get("raw_points")).doubleValue()
-                        / ((BigDecimal) row.get("max_points")).doubleValue() * 20;
-                n = Math.floor(n * 10) / 10;
-                note = String.valueOf(n).replace('.', ',');
+                BigDecimal grade = LatePenalty.calculate(
+                        (BigDecimal) row.get("raw_points"),
+                        (BigDecimal) row.get("max_points"),
+                        deadline,
+                        submittedAt);
+                note = grade.toPlainString().replace('.', ',');
             }
+
             csv.append(row.get("reference")).append(';')
                     .append(row.get("full_name")).append(';')
                     .append(row.get("email")).append(';')
@@ -44,7 +55,7 @@ public class CsvExport {
                     .append(row.get("title")).append(';')
                     .append(row.get("deadline")).append(';')
                     .append(row.get("submitted_at")).append(';')
-                    .append(Boolean.TRUE.equals(row.get("late")) ? "oui" : "non").append(';')
+                    .append(lateDays > 0 ? "oui" : "non").append(';')
                     .append(note).append('\n');
         }
 

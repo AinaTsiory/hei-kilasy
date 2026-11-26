@@ -1,4 +1,4 @@
-package hei.school;
+package hei.school.school;
 
 import java.time.LocalDate;
 
