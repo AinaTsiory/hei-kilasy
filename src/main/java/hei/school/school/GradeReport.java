@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -30,12 +31,14 @@ public class GradeReport {
         Map<String, Object> student = students.get(0);
 
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT e.title, e.deadline, e.max_points, "
-                        + "s.id AS submission_id, s.submitted_at, s.raw_points, s.feedback "
+                "SELECT e.title, e.deadline, e.max_points, e.duration_minutes, "
+                        + "s.id AS submission_id, s.submitted_at, s.raw_points, s.feedback, "
+                        + "a.started_at "
                         + "FROM exercise e "
                         + "LEFT JOIN submission s ON s.exercise_id = e.id AND s.student_id = ? "
-                        + "ORDER BY e.deadline",
-                studentId);
+                        + "LEFT JOIN exercise_attempt a ON a.exercise_id = e.id AND a.student_id = ? "
+                        + "ORDER BY e.deadline NULLS LAST",
+                studentId, studentId);
 
         List<Map<String, Object>> lines = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
@@ -43,16 +46,21 @@ public class GradeReport {
 
         for (Map<String, Object> row : rows) {
             Map<String, Object> line = new LinkedHashMap<>();
-            LocalDate deadline = ((Date) row.get("deadline")).toLocalDate();
+            Date sqlDeadline = (Date) row.get("deadline");
+            LocalDate deadline = sqlDeadline == null ? null : sqlDeadline.toLocalDate();
 
             line.put("exercise", row.get("title"));
             line.put("deadline", deadline);
 
+            Timestamp startedTimestamp = (Timestamp) row.get("started_at");
+            Timestamp submittedTimestamp = (Timestamp) row.get("submitted_at");
+
             if (row.get("submission_id") == null) {
-                line.put("status", deadline.isBefore(LocalDate.now()) ? "NON RENDU" : "À RENDRE");
+                line.put("status",
+                        deadline != null && deadline.isBefore(LocalDate.now()) ? "NON RENDU" : "À RENDRE");
                 line.put("grade", null);
             } else {
-                LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
+                LocalDateTime submittedAt = submittedTimestamp.toLocalDateTime();
                 long lateDays = LatePenalty.daysLate(deadline, submittedAt);
 
                 line.put("submittedAt", submittedAt);
@@ -74,6 +82,21 @@ public class GradeReport {
                     graded++;
                 }
             }
+
+            if (row.get("duration_minutes") != null) {
+                line.put("durationMinutes", row.get("duration_minutes"));
+                if (startedTimestamp != null) {
+                    LocalDateTime startedAt = startedTimestamp.toLocalDateTime();
+                    LocalDateTime endTime = submittedTimestamp == null
+                            ? LocalDateTime.now()
+                            : submittedTimestamp.toLocalDateTime();
+                    long usedMinutes = Math.max(0, Duration.between(startedAt, endTime).toMinutes());
+
+                    line.put("startedAt", startedAt);
+                    line.put("timeUsedMinutes", usedMinutes);
+                }
+            }
+
             lines.add(line);
         }
 

@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import hei.school.school.LatePenalty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -68,7 +67,35 @@ public class SubmissionController {
             return ResponseEntity.status(409).body(Map.of("error", "Cet étudiant a déjà soumis cet exercice"));
         }
 
-        LocalDate deadline = ((java.sql.Date) exercises.get(0).get("deadline")).toLocalDate();
+        Map<String, Object> exercise = exercises.get(0);
+
+        // C3 : vérifier le chronomètre uniquement si l'exercice est minuté.
+        Object durationValue = exercise.get("duration_minutes");
+        if (durationValue != null) {
+            int durationMinutes = ((Number) durationValue).intValue();
+
+            List<Map<String, Object>> attempts = jdbcTemplate.queryForList(
+                    "SELECT started_at FROM exercise_attempt "
+                            + "WHERE exercise_id = ? AND student_id = ?",
+                    id, studentId);
+
+            if (attempts.isEmpty()) {
+                return ResponseEntity.unprocessableEntity()
+                        .body(Map.of("error", "Vous devez démarrer le chronomètre avant de soumettre."));
+            }
+
+            LocalDateTime startedAt = ((Timestamp) attempts.get(0).get("started_at")).toLocalDateTime();
+            LocalDateTime expiresAt = startedAt.plusMinutes(durationMinutes);
+            LocalDateTime currentTime = LocalDateTime.now();
+
+            if (currentTime.isAfter(expiresAt)) {
+                return ResponseEntity.unprocessableEntity()
+                        .body(Map.of("error", "Le temps imparti pour cet exercice est écoulé."));
+            }
+        }
+
+        java.sql.Date sqlDeadline = (java.sql.Date) exercise.get("deadline");
+        LocalDate deadline = sqlDeadline == null ? null : sqlDeadline.toLocalDate();
         LocalDateTime now = LocalDateTime.now();
         boolean late = LatePenalty.daysLate(deadline, now) > 0;
 
@@ -98,7 +125,8 @@ public class SubmissionController {
         }
 
         Map<String, Object> row = rows.get(0);
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        java.sql.Date sqlDeadline = (java.sql.Date) row.get("deadline");
+        LocalDate deadline = sqlDeadline == null ? null : sqlDeadline.toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
 
         Map<String, Object> result = new HashMap<>();
@@ -152,7 +180,8 @@ public class SubmissionController {
                 "UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
                 points, feedback, id);
 
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        java.sql.Date sqlDeadline = (java.sql.Date) row.get("deadline");
+        LocalDate deadline = sqlDeadline == null ? null : sqlDeadline.toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
         BigDecimal grade = LatePenalty.calculate(
                 BigDecimal.valueOf(points), max, deadline, submittedAt);

@@ -1,10 +1,10 @@
 package hei.school.school;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -28,13 +28,14 @@ public class CsvExport {
                         + "FROM submission s "
                         + "JOIN student st ON st.id = s.student_id "
                         + "JOIN exercise e ON e.id = s.exercise_id "
-                        + "ORDER BY st.full_name, e.deadline");
+                        + "ORDER BY st.full_name, e.deadline NULLS LAST");
 
         StringBuilder csv = new StringBuilder();
         csv.append("reference;etudiant;email;promotion;exercice;echeance;soumis_le;en_retard;note_sur_20\n");
 
         for (Map<String, Object> row : rows) {
-            LocalDate deadline = ((Date) row.get("deadline")).toLocalDate();
+            Date sqlDeadline = (Date) row.get("deadline");
+            LocalDate deadline = sqlDeadline == null ? null : sqlDeadline.toLocalDate();
             LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
             long lateDays = LatePenalty.daysLate(deadline, submittedAt);
 
@@ -53,7 +54,7 @@ public class CsvExport {
                     .append(row.get("email")).append(';')
                     .append(row.get("cohort")).append(';')
                     .append(row.get("title")).append(';')
-                    .append(row.get("deadline")).append(';')
+                    .append(row.get("deadline") == null ? "" : row.get("deadline")).append(';')
                     .append(row.get("submitted_at")).append(';')
                     .append(lateDays > 0 ? "oui" : "non").append(';')
                     .append(note).append('\n');
