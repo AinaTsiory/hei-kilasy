@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import hei.school.school.LatePenalty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,6 +29,9 @@ public class SubmissionController {
 
     @Autowired
     private JavaMailSender mailSender;
+
+    @Autowired
+    private SmsSender smsSender;
 
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -173,6 +177,19 @@ public class SubmissionController {
         message.setText(emailText);
         mailSender.send(message);
         System.out.println("Email de note envoyé à " + row.get("email"));
+
+        // L'échec du SMS ne doit jamais empêcher la publication de la note.
+        String phoneNumber = (String) row.get("phone");
+        if (phoneNumber != null && !phoneNumber.isBlank()) {
+            try {
+                String smsGrade = grade.toPlainString().replace('.', ',');
+                String smsText = "Votre note pour « " + title
+                        + " » est disponible : " + smsGrade + "/20.";
+                smsSender.send(phoneNumber, smsText);
+            } catch (Exception exception) {
+                System.err.println("Échec de l'envoi SMS : " + exception.getMessage());
+            }
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", id);
